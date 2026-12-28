@@ -1,0 +1,89 @@
+name: apextrust-lab
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: apextrust-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-apextrust}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-apextrust_dev_password}
+      POSTGRES_DB: ${DB_NAME:-apextrust}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-apextrust} -d ${DB_NAME:-apextrust}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - apextrust-net
+    # Not published to the host; only reachable on the internal Docker network.
+
+  redis:
+    image: redis:7-alpine
+    container_name: apextrust-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - apextrust-net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: apextrust-backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-apextrust}
+      DB_PASSWORD: ${DB_PASSWORD:-apextrust_dev_password}
+      DB_NAME: ${DB_NAME:-apextrust}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: ${JWT_SECRET:-apextrust-secret-2026}
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - uploads:/app/uploads
+    ports:
+      # Bound strictly to loopback so the lab is never exposed externally.
+      - "127.0.0.1:${BACKEND_PORT:-4000}:4000"
+    networks:
+      - apextrust-net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: apextrust-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-8080}:80"
+    networks:
+      - apextrust-net
+
+volumes:
+  pgdata:
+  redisdata:
+  uploads:
+
+networks:
+  apextrust-net:
+    driver: bridge
